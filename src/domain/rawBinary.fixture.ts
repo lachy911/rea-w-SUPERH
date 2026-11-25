@@ -24,6 +24,18 @@ export const vectorTableWords = (
   return words;
 };
 
+/** A SuperH vector table's first two big-endian longwords: reset PC, then reset SP. */
+export const superhVectorTableWords = (
+  resetPc: number,
+  initialStackPointer: number,
+): Uint8Array => {
+  const words = new Uint8Array(8);
+  const view = new DataView(words.buffer);
+  view.setUint32(0, resetPc, false);
+  view.setUint32(4, initialStackPointer, false);
+  return words;
+};
+
 /** The load admission yields for a selection, reading `words` when Reset comes from the vector table. */
 export const admittedRawLoad = (
   selection: Parameters<typeof admitRawBinary>[0],

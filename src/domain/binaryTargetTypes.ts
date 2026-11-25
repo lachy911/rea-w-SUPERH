@@ -36,6 +36,7 @@ export const BINARY_ARCHITECTURES = [
   "hexagon",
   "xtensa",
   "8051",
+  "superh",
 ] as const;
 export type BinaryArchitecture = (typeof BINARY_ARCHITECTURES)[number];
 
@@ -47,6 +48,7 @@ export const RAW_ONLY_ARCHITECTURES = [
   "6502",
   "m68k",
   "8051",
+  "superh",
 ] as const satisfies readonly BinaryArchitecture[];
 export type RawOnlyArchitecture = (typeof RAW_ONLY_ARCHITECTURES)[number];
 
@@ -89,11 +91,11 @@ export type RawBinaryEntrySource =
   | { readonly kind: "caller" }
   | {
       readonly kind: "vector-table";
-      /** Canonical address of word 0. */
+      /** Canonical address of the table's first word. */
       readonly address: string;
-      /** Word 1 as read, including its Thumb bit. */
+      /** The reset word as read, including any Thumb bit; its index is the variant's layout. */
       readonly resetVector: string;
-      /** Word 0 as read; observed and not validated. */
+      /** The initial stack pointer word as read; observed and not validated. */
       readonly initialStackPointer: string;
     };
 

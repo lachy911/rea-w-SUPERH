@@ -1,4 +1,4 @@
-import type { ArchitectureVariant } from "../architectureVariant.js";
+import type { ArmMProfileVariant } from "../architectureVariant.js";
 
 /**
  * System exceptions 1..15 per ARM M-profile variant (the Armv6-M, Armv7-M and
@@ -30,7 +30,7 @@ const ARMV8M_MAINLINE_SYSTEM_EXCEPTIONS: Readonly<Record<number, string>> = {
 
 /** Armv8-M Baseline has Armv6-M's exceptions; SecureFault escalates to HardFault. */
 export const ARM_SYSTEM_EXCEPTIONS: Readonly<
-  Record<ArchitectureVariant, Readonly<Record<number, string>>>
+  Record<ArmMProfileVariant, Readonly<Record<number, string>>>
 > = {
   "armv6-m": ARMV6M_SYSTEM_EXCEPTIONS,
   "armv7-m": ARMV7M_SYSTEM_EXCEPTIONS,
@@ -48,7 +48,7 @@ export const ARM_SYSTEM_EXCEPTIONS: Readonly<
  * defined where present (Cortex-M0+ CMSIS places TBLOFF at bit 8).
  */
 export const ARM_MIN_VTOR_ALIGNMENT_BYTES: Readonly<
-  Record<ArchitectureVariant, number | null>
+  Record<ArmMProfileVariant, number | null>
 > = {
   "armv6-m": null,
   "armv7-m": 128,

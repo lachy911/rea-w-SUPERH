@@ -251,6 +251,8 @@ export interface GhidraRawBinaryImport {
   readonly entryContext?: { readonly register: string; readonly value: string };
   /** False imports without the language's default labels; omitted keeps them. */
   readonly applyProcessorLabels?: false;
+  /** Committed code-pointer seeding the bridge applies before analysis; omitted is none. */
+  readonly codePointerSeeding?: string;
 }
 
 /** Static coordinates for an extracted Ghidra release and packaged script. */
@@ -1136,6 +1138,7 @@ export const ghidraHeadlessArguments = (
           rawBinary.entryContext === undefined
             ? "language-default"
             : `${rawBinary.entryContext.register}=${rawBinary.entryContext.value}`,
+          rawBinary.codePointerSeeding ?? "none",
         ]),
     ...(gamecubeDol === undefined
       ? []

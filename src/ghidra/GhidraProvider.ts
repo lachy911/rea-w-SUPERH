@@ -114,6 +114,7 @@ const GHIDRA_ARCHITECTURES = {
   hexagon: true,
   xtensa: true,
   "8051": true,
+  superh: true,
 } as const satisfies Record<BinaryArchitecture, boolean>;
 
 /** Names every admitted family, so the refusal cannot drift from the set. */

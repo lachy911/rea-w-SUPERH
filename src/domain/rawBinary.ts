@@ -29,6 +29,7 @@ export const BINARY_ARCHITECTURES = [
   "6502",
   "m68k",
   "8051",
+  "superh",
 ] as const satisfies readonly BinaryArchitecture[];
 
 /** The admitted families as one refusal phrase, derived so it cannot drift. */
@@ -56,7 +57,7 @@ export const rawBinaryBaseAddressSchema = z
     message: "base_address must be a hexadecimal address of the form 0x…",
   });
 
-/** Hexadecimal address of an M-profile vector table inside the mapped image. */
+/** Hexadecimal address of a variant's reset vector table inside the mapped image. */
 export const rawBinaryVectorTableAddressSchema = z
   .string()
   .regex(RAW_BINARY_ENTRY_POINT, {
@@ -126,9 +127,9 @@ export interface RawBinaryAdmissionRejection {
 
 /** Admission that must read the first two vector-table words to finish. */
 export interface RawBinaryVectorTableRead {
-  /** File offset of vector-table word 0. */
+  /** File offset of the table's first word. */
   readonly fileOffset: number;
-  /** Bytes to read at `fileOffset`: word 0, the initial stack pointer, and word 1, Reset. */
+  /** Bytes to read at `fileOffset`: the initial stack pointer and Reset words, in the variant's order. */
   readonly byteLength: number;
   /** Finish admission from the bytes read at `fileOffset`. */
   readonly admit: (
@@ -223,14 +224,13 @@ const addressWidth = (architecture: BinaryArchitecture): bigint =>
     ? 0xffffn
     : architecture === "x86" ||
         architecture === "arm" ||
-        architecture === "m68k"
+        architecture === "m68k" ||
+        architecture === "superh"
       ? 0xffffffffn
       : 0xffffffffffffffffn;
 
 const hexAddress = (value: bigint): string => `0x${value.toString(16)}`;
-/** Minimum M-profile vector-table alignment: VTOR.TBLOFF is bits 31:7. */
-const VECTOR_TABLE_ALIGNMENT = 128n;
-/** Admission reads vector-table words 0 and 1. */
+/** Admission reads vector-table words 0 and 1; the variant's layout names them. */
 const VECTOR_TABLE_READ_BYTES = 8;
 const VECTOR_TABLE_READ_LAST = BigInt(VECTOR_TABLE_READ_BYTES - 1);
 /** A 32-bit word as read, at full width, unlike a canonical address. */
@@ -325,7 +325,14 @@ export const admitRawBinary = (input: {
     base = parsed.value;
   }
   if (entry !== undefined) {
-    if (variant !== undefined) {
+    if (variant !== undefined && variant.isaMode === undefined) {
+      // A single-ISA variant's code is 16-bit aligned (SuperH); no bit selects a mode.
+      if (entry.value % 2n !== 0n)
+        return selectionRejected(
+          `raw-binary ${variant.name} entry_point ${entry.canonical} must be 2-byte aligned`,
+          "entry_point",
+        );
+    } else if (variant !== undefined && variant.isaMode !== undefined) {
       // M-profile code runs in Thumb state; an odd value is an interworking address.
       if (entry.value % 2n !== 0n) {
         const codeAddress = hexAddress(entry.value - 1n);
@@ -361,10 +368,13 @@ export const admitRawBinary = (input: {
             }
           : undefined,
       );
-    // 68000-family instruction words are fetched from even addresses.
-    else if (architecture.data === "m68k" && entry.value % 2n !== 0n)
+    // 68000-family and SuperH instruction words are fetched from even addresses.
+    else if (
+      (architecture.data === "m68k" || architecture.data === "superh") &&
+      entry.value % 2n !== 0n
+    )
       return selectionRejected(
-        `raw-binary m68k entry_point ${entry.canonical} must be 2-byte aligned`,
+        `raw-binary ${architecture.data} entry_point ${entry.canonical} must be 2-byte aligned`,
         "entry_point",
       );
   }
@@ -387,7 +397,12 @@ export const admitRawBinary = (input: {
     baseAddress: start.canonical,
     ...(variant === undefined
       ? {}
-      : { architectureVariant: variant.name, entryIsaMode: variant.isaMode }),
+      : {
+          architectureVariant: variant.name,
+          ...(variant.isaMode === undefined
+            ? {}
+            : { entryIsaMode: variant.isaMode }),
+        }),
   };
   if (entry !== undefined) {
     if (entry.value < start.value || entry.value > last)
@@ -420,12 +435,13 @@ export const admitRawBinary = (input: {
     if (!parsed.ok) return parsed;
     table = parsed.value;
   }
-  // VTOR.TBLOFF holds address bits 31:7 wherever VTOR exists (ARMv6-M with
-  // VTOR, ARMv7-M, ARMv8-M), so a table is at least 128-byte aligned. Any less
-  // would admit a table named at its Reset slot, which reads NMI as Reset.
-  if (table.value % VECTOR_TABLE_ALIGNMENT !== 0n)
+  const layout = variant.vectorTable;
+  const alignment = BigInt(layout.alignment);
+  // The layout states the alignment and why; see M_PROFILE_VECTOR_TABLE and
+  // SUPERH_VECTOR_TABLE.
+  if (table.value % alignment !== 0n)
     return selectionRejected(
-      `raw-binary vector table at ${table.canonical} must be ${VECTOR_TABLE_ALIGNMENT}-byte aligned, as VTOR requires${
+      `raw-binary vector table at ${table.canonical} must be ${alignment}-byte aligned${layout.alignmentReason}${
         input.vectorTableAddress === undefined
           ? "; it is at base_address unless vector_table_address is given"
           : ""
@@ -439,7 +455,7 @@ export const admitRawBinary = (input: {
     );
   if (table.value + VECTOR_TABLE_READ_LAST > last)
     return selectionRejected(
-      `raw-binary file ends before the Reset vector at ${hexAddress(table.value + 4n)}; the vector table at ${table.canonical} needs ${VECTOR_TABLE_READ_BYTES} bytes`,
+      `raw-binary file ends before the ${layout.resetWord === 1 ? "Reset vector" : "initial stack pointer"} at ${hexAddress(table.value + 4n)}; the vector table at ${table.canonical} needs ${VECTOR_TABLE_READ_BYTES} bytes`,
       // No base moves a table at file offset 0 further from the end.
       input.vectorTableAddress === undefined ? undefined : tableField,
     );
@@ -452,32 +468,42 @@ export const admitRawBinary = (input: {
           reason: `raw-binary vector table at ${table.canonical} could not be read in full`,
           constraint: "file_format_rejected",
         });
-      // M-profile vector-table words are little-endian.
       const reader = new BinaryReader(
         Buffer.from(words.buffer, words.byteOffset, words.byteLength),
-        true,
+        layout.byteOrder === "little",
         "raw-binary",
       );
-      const stackPointer = hexWord(reader.u32(0));
-      const resetWord = reader.u32(4);
+      const stackPointer = hexWord(reader.u32(4 * layout.stackPointerWord));
+      const resetWord = reader.u32(4 * layout.resetWord);
+      const resetAddress = hexAddress(
+        table.value + BigInt(4 * layout.resetWord),
+      );
       const reset = hexWord(resetWord);
       const observed = {
         vector_table_address: table.canonical,
         initial_stack_pointer: stackPointer,
         reset_vector: reset,
       };
-      // A raw dump has no format these words can violate. An even Reset word,
-      // or one outside the image or inside the words just read, almost always
-      // means the selected base, vector table or variant is wrong, so these
-      // refusals are load selections that report the words observed and name
-      // no single input.
-      if (resetWord % 2 === 0)
+      // A raw dump has no format these words can violate. A Reset word with
+      // the wrong low bit, or one outside the image or inside the words just
+      // read, almost always means the selected base, vector table or variant
+      // is wrong, so these refusals are load selections that report the words
+      // observed and name no single input.
+      if (layout.resetBit0 === "thumb" && resetWord % 2 === 0)
         return selectionRejected(
-          `raw-binary Reset vector ${reset} at ${hexAddress(table.value + 4n)} is even; an M-profile Reset handler runs in Thumb state, so bit 0 must be set`,
+          `raw-binary Reset vector ${reset} at ${resetAddress} is even; an M-profile Reset handler runs in Thumb state, so bit 0 must be set`,
           undefined,
           observed,
         );
-      const code = BigInt(resetWord - 1);
+      if (layout.resetBit0 === "even" && resetWord % 2 !== 0)
+        return selectionRejected(
+          `raw-binary Reset vector ${reset} at ${resetAddress} is odd; ${layout.name} instructions are 2-byte aligned, so the reset PC must be even`,
+          undefined,
+          observed,
+        );
+      const code = BigInt(
+        layout.resetBit0 === "thumb" ? resetWord - 1 : resetWord,
+      );
       if (code < start.value || code > last)
         return selectionRejected(
           `raw-binary Reset vector ${reset} points to ${hexAddress(code)}, outside the image mapped at ${mapped}`,

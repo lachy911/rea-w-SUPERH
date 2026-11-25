@@ -162,6 +162,7 @@ import {
   ghidraRawBinaryLanguage,
   ghidraRawBinaryLimitations,
   GHIDRA_PROCESSOR_LABELS_NOT_APPLIED,
+  GHIDRA_SH_CODE_POINTER_SEEDING,
 } from "./GhidraRawBinaryLanguage.js";
 import { ghidraDolLanguage, ghidraDolSectionFile } from "./GhidraDolProfile.js";
 import { isRecord } from "../kernel/isRecord.js";
@@ -634,7 +635,11 @@ export const createGhidraProviderClient = (input: {
         ]
       : []),
     ...(target.format === "raw-binary" && rawLanguage !== undefined
-      ? ghidraRawBinaryLimitations(target.rawLoad, rawLanguage)
+      ? ghidraRawBinaryLimitations(
+          target.rawLoad,
+          rawLanguage,
+          target.architecture,
+        )
       : []),
     ...(target.architecture === "mips"
       ? (target.mips.limitations ?? []).map((limitation) => limitation.message)
@@ -773,6 +778,11 @@ export const createGhidraProviderClient = (input: {
               ...(committedProfile.parameters.processor_labels ===
               GHIDRA_PROCESSOR_LABELS_NOT_APPLIED
                 ? { applyProcessorLabels: false as const }
+                : {}),
+              // And the code-pointer seeding the bridge applies.
+              ...(committedProfile.parameters.code_pointer_seeding ===
+              GHIDRA_SH_CODE_POINTER_SEEDING
+                ? { codePointerSeeding: GHIDRA_SH_CODE_POINTER_SEEDING }
                 : {}),
             },
           }),
